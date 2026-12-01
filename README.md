@@ -1,7 +1,7 @@
 # Lineup Nine
 
-Wordle for baseball lineups. You get an MLB team and a season from 2006–2010 and have three
-attempts to rebuild its **most-used starting lineup**: players, positions and batting order.
+Wordle for baseball lineups. You get an MLB team and a season from 2006–2010 and three tries to
+rebuild its **most-used starting lineup**: players, positions and batting order. Lock all nine.
 
 - **Daily**: one puzzle for everyone, changing at midnight US Eastern. Each 150-day cycle covers every team-season once.
 - **Practice**: any of the 150 team-seasons, picked by team and year or at random.
@@ -29,11 +29,11 @@ npm run test:e2e    # browser test (needs Playwright: npm i -D playwright && npx
 
 The tests check that:
 
-- all 150 answer keys pass validation and score exactly 100, including every accepted NL pitcher in the pitcher's slot;
+- all 150 answer keys pass validation and lock all nine rows, including every accepted NL pitcher in the pitcher's slot;
 - the ±3-season window is inclusive, using real cases (Robin Ventura, a 2003 Yankee, is "nearby" for 2006 but not 2007; Ichiro, a Yankee from 2012, is "nearby" for 2009 but not 2008);
 - locked rows can't be overwritten by edits, moves, swaps, clearing or pasting, even when forced through the DOM;
 - refreshing keeps attempts, locks and unsaved draft rows; a finished game stays finished;
-- invalid submissions don't use an attempt; the scoring weights and partial credits work; names match regardless of accents and punctuation; the daily rollover follows Eastern time across DST;
+- invalid submissions don't use a try; locks persist so the score never drops; hints never change the score; names match regardless of accents and punctuation; the daily rollover follows Eastern time across DST;
 - the import counts whole nine-man combinations, breaks ties by earliest appearance, groups NL lineups that differ only by pitcher while keeping the pitcher's batting slot, and excludes games played under the other league's DH rule.
 
 ## Data
@@ -70,18 +70,24 @@ The current build has 150 puzzles, 24,011 players, and no gaps. A rebuild from f
 Players are keyed by Lahman `playerID`. Retrosheet IDs are mapped through Lahman's `retroID`, so players with the same name stay separate.
 Team history uses Lahman franchise IDs, so the Expos count as the Nationals, the Devil Rays as the Rays, and so on.
 
-## Scoring (100 points)
+## How it plays
 
-60 for names, 20 for positions and 20 for batting order, split evenly across the nine rows (6.67 / 2.22 / 2.22 per row).
+**One goal, one score.** A row locks when its player, position and batting slot are all right.
+Your score is the number of rows locked when the game ends, from 0 to 9. Locks never come undone, so the score only goes up.
+Nine locked is a perfect card.
 
-| Row contains | Name | Position | Order |
+Each row gets two marks after a try, in three colors:
+
+| Mark | Green | Yellow | Gray |
 | --- | --- | --- | --- |
-| A target starter (any slot) | 100% | 100% at his target position, 50% at a documented secondary (5+ games that season) | exact 100%, ±1 75%, ±2 50%, else 0 |
-| Same-season roster player, not in the nine | 85% with 35+ starts, else 50% | 50% at his main position that season | – |
-| Played for the franchise within ±3 seasons (inclusive), not that season | 75% | 50% at his main position with the team in those seasons | – |
-| Anyone else | 0 | 0 | – |
+| Player | right player, right slot | in the lineup, bats earlier ↑ or later ↓ | not in the lineup |
+| Position | right position for that player, wherever he bats | – | wrong position for that player |
 
-Only a perfect lineup scores 100. Anything else is rounded and capped at 99. A row locks when player, position and slot are all correct.
+A gray player also gets a one-line hint: *on the 2007 roster*, *with SDP ’04–’06, not 2007* (any season within three either side,
+inclusive), or *not with SDP ’04–’10*. Hints are information only and never change the score.
+Players you've already ruled out are tagged in the search list.
+
+The share text is spoiler-free: one line of nine squares per try (🟩 locked, 🟨 in the lineup, ⬛ not in it).
 
 ## Layout
 

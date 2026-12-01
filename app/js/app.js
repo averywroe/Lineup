@@ -1,6 +1,6 @@
 // Lineup Nine - browser controller.
 import { PlayerIndex, careerLabel, normalize } from './search.js';
-import { positionsFor, ROWS, answerRows } from './scoring.js';
+import { positionsFor, ROWS } from './scoring.js';
 import * as G from './game.js';
 import { easternDateKey, dailyNumber, dailyPuzzleId, msUntilNextEastern } from './daily.js';
 import * as store from './storage.js';
@@ -127,22 +127,22 @@ function buildBoard() {
   for (let i = 0; i < ROWS; i++) {
     const li = el('li', { class: 'row', 'data-i': i },
       el('button', { type: 'button', class: 'slot', 'data-act': 'swap', 'aria-label': `Batting ${ordinal(i + 1)}. Tap to swap.` },
-        el('span', { class: 'slot-n', text: String(i + 1) }), el('span', { class: 'mark mark-order', 'aria-hidden': 'true' })),
+        el('span', { class: 'slot-n', text: String(i + 1) })),
       el('div', { class: 'pcell' },
-        el('span', { class: 'mark mark-player', 'aria-hidden': 'true' }),
         el('input', {
           class: 'pname', type: 'text', inputmode: 'search', enterkeyhint: 'next', autocomplete: 'off',
           autocorrect: 'off', autocapitalize: 'words', spellcheck: 'false', placeholder: 'Player',
           'aria-label': `Batting ${ordinal(i + 1)}: player`, 'aria-autocomplete': 'list', 'aria-controls': 'suggest',
         }),
+        el('span', { class: 'mk mark-player', 'aria-hidden': 'true' }),
         el('span', { class: 'pmeta' })),
       el('div', { class: 'poscell' },
         el('select', { class: 'pos', 'aria-label': `Batting ${ordinal(i + 1)}: position` }),
-        el('span', { class: 'mark mark-pos', 'aria-hidden': 'true' })),
+        el('span', { class: 'mk mark-pos', 'aria-hidden': 'true' })),
       el('div', { class: 'move' },
         el('button', { type: 'button', class: 'mv', 'data-act': 'up', 'aria-label': `Move row ${i + 1} up`, text: '▲' }),
         el('button', { type: 'button', class: 'mv', 'data-act': 'down', 'aria-label': `Move row ${i + 1} down`, text: '▼' })),
-      el('span', { class: 'fbtext sr-only', 'aria-live': 'off' }));
+      el('span', { class: 'fbtext sr-only' }));
     board.append(li);
   }
 }
@@ -157,11 +157,38 @@ function setPositionOptions() {
   }
 }
 
-const PLAYER_MARK = { green: '✓', blue: '±3', orange: 'R', gray: '✗' };
-const PLAYER_TEXT = {
-  green: 'right player, right slot', yellow: 'in the lineup, bats elsewhere', blue: 'played for this team within three seasons',
-  orange: 'on this season’s roster, not in the lineup', gray: 'no match',
-};
+const PLAYER_GLYPH = (f) => (f.player === 'green' ? '✓' : f.player === 'yellow' ? (f.arrow === 'up' ? '↑' : '↓') : '✗');
+const yy = (y) => `’${String(y).slice(2)}`;
+
+/** "’04–’05", "’03, ’05–’06" */
+function yearsText(years) {
+  const parts = [];
+  for (let k = 0; k < years.length;) {
+    let j = k;
+    while (j + 1 < years.length && years[j + 1] === years[j] + 1) j++;
+    parts.push(j > k ? `${yy(years[k])}–${yy(years[j])}` : yy(years[k]));
+    k = j + 1;
+  }
+  return parts.join(', ');
+}
+
+/** The one-line roster hint under a player who isn't in the lineup. */
+function hintText(hint, pid) {
+  const z = app.puzzle;
+  if (hint === 'roster') return `On the ${z.year} roster`;
+  if (hint === 'pitcher') return 'Starter, but one pitcher only';
+  if (hint === 'nearby') return `With ${z.abbr} ${yearsText(z.nearby[pid] || [])}, not ${z.year}`;
+  return `Not with ${z.abbr} ${yy(z.year - 3)}–${yy(z.year + 3)}`;
+}
+
+function speakRow(i, f, posSame, locked) {
+  if (!f) return '';
+  const who = f.player === 'green' ? 'right player, right slot'
+    : f.player === 'yellow' ? `in the lineup, bats ${f.arrow === 'up' ? 'earlier' : 'later'}`
+      : `not in the lineup; ${hintText(f.hint, app.game.rows[i].pid)}`;
+  const pos = f.pos === 'none' ? '' : posSame ? `; position ${f.pos === 'green' ? 'right' : 'wrong'}` : '';
+  return `Row ${i + 1}: ${who}${pos}.${locked ? ' Locked.' : ''}`;
+}
 
 function renderBoard() {
   const g = app.game;
@@ -175,8 +202,7 @@ function renderBoard() {
     const sel = $('.pos', li);
     const p = r.pid ? app.index.get(r.pid) : null;
     const shown = p ? p.name : r.text;
-    if (document.activeElement !== input || input.value !== shown && p) input.value = shown;
-    $('.pmeta', li).textContent = p ? careerLabel(p) : '';
+    if (document.activeElement !== input || (input.value !== shown && p)) input.value = shown;
     sel.value = r.pos;
     input.disabled = sel.disabled = locked || done;
     li.classList.toggle('locked', locked);
@@ -186,20 +212,19 @@ function renderBoard() {
     $('.slot', li).disabled = locked || done;
     li.querySelectorAll('.mv').forEach((b) => { b.disabled = locked || done; });
 
-    // Feedback from the latest attempt, shown while the row still holds the evaluated player.
-    const pm = $('.mark-player', li), om = $('.mark-order', li), qm = $('.mark-pos', li);
-    let fb = null;
-    if (last && last.rows[i].pid && last.rows[i].pid === r.pid) fb = last.result.rows[i];
-    li.dataset.player = fb ? fb.player : '';
-    setMark(pm, fb && fb.player, fb ? (fb.player === 'yellow' ? (fb.arrow === 'up' ? '↑' : '↓') : PLAYER_MARK[fb.player]) : '');
-    setMark(om, fb && (fb.order === 'na' ? 'none' : fb.order), fb ? ({ green: '✓', yellow: '≈', gray: '✗', na: '–' })[fb.order] : '');
-    const posSame = fb && last.rows[i].pos === r.pos;
-    setMark(qm, posSame && fb.posMark, posSame ? ({ green: '✓', yellow: '½', gray: '✗' })[fb.posMark] : '');
-    $('.fbtext', li).textContent = fb
-      ? `Row ${i + 1}: ${PLAYER_TEXT[fb.player]}${fb.arrow ? (fb.arrow === 'up' ? ', bats earlier' : ', bats later') : ''}; position ${posSame ? ({ green: 'right', yellow: fb.posNote === 'role' ? 'his usual role, partial credit' : 'secondary, half credit', gray: 'wrong' })[fb.posMark] : 'changed'}; order ${({ green: 'exact', yellow: 'close', gray: 'far', na: 'not applicable' })[fb.order]}.${locked ? ' Locked.' : ''}`
-      : '';
+    // Feedback from the latest try, shown while the row still holds the player it judged.
+    const f = last && last.rows[i].pid && last.rows[i].pid === r.pid ? last.result.rows[i] : null;
+    const posSame = f && last.rows[i].pos === r.pos;
+    li.dataset.player = f ? f.player : '';
+    setMark($('.mark-player', li), f && f.player, f ? PLAYER_GLYPH(f) : '');
+    setMark($('.mark-pos', li), posSame && f.pos !== 'none' && f.pos, posSame && f.pos !== 'none' ? (f.pos === 'green' ? '✓' : '✗') : '');
+    const meta = $('.pmeta', li);
+    meta.textContent = f && f.player === 'gray' ? hintText(f.hint, r.pid) : p ? careerLabel(p) : '';
+    meta.classList.toggle('hint', !!(f && f.player === 'gray'));
+    $('.fbtext', li).textContent = speakRow(i, f, posSame, locked);
     $('.slot', li).setAttribute('aria-label', `Batting ${ordinal(i + 1)}${locked ? ', locked' : '. Tap to swap.'}`);
   }
+  renderMeter();
 }
 
 function setMark(node, color, text) {
@@ -209,20 +234,27 @@ function setMark(node, color, text) {
   node.hidden = !text;
 }
 
+function renderMeter() {
+  const n = G.lockedCount(app.game);
+  const m = $('#lock-meter');
+  m.replaceChildren(
+    el('span', { class: 'pips', 'aria-hidden': 'true' },
+      Array.from({ length: ROWS }, (_, k) => el('span', { class: `pip ${app.game.locked[k] ? 'on' : ''}` }))),
+    el('span', { class: 'meter-n', text: `${n}/9 locked` }));
+}
+
 function renderHead() {
   const z = app.puzzle, g = app.game;
   $('#p-year').textContent = z.year;
   $('#p-team').textContent = z.name;
   $('#p-league').textContent = z.league;
-  $('#p-league').title = z.league === 'AL' ? 'American League: DH lineup' : 'National League: pitcher bats';
-  $('#p-label').textContent = app.mode === 'daily'
-    ? `Daily #${g.number} · ${fmtDate(g.day)}`
-    : `Practice · ${z.w}–${z.l}`;
+  $('#p-league').title = z.league === 'AL' ? 'American League: DH lineup' : 'National League: the pitcher bats';
+  $('#p-label').textContent = app.mode === 'daily' ? `Daily #${g.number} · ${fmtDate(g.day)}` : `Practice · ${z.w}–${z.l} season`;
   const n = g.attempts.length;
-  const left = G.MAX_ATTEMPTS - n;
-  $('#p-attempts').replaceChildren(
-    ...Array.from({ length: G.MAX_ATTEMPTS }, (_, k) => el('span', { class: `pip ${k < n ? 'used' : ''}` })),
-    el('span', { class: 'pip-label', text: G.isDone(g) ? 'Final' : `${left} ${left === 1 ? 'try' : 'tries'} left` }));
+  const done = G.isDone(g);
+  $('#p-tries').replaceChildren(
+    ...Array.from({ length: G.MAX_ATTEMPTS }, (_, k) => el('span', { class: `try-dot ${k < n ? 'used' : ''} ${k === n && !done ? 'now' : ''}` })),
+    el('span', { class: 'tries-label', text: done ? 'Final' : `Try ${n + 1} of ${G.MAX_ATTEMPTS}` }));
   $('#tab-daily').setAttribute('aria-selected', String(app.mode === 'daily'));
   $('#tab-practice').setAttribute('aria-selected', String(app.mode === 'practice'));
   $('#practice-picker').hidden = app.mode !== 'practice';
@@ -231,56 +263,49 @@ function renderHead() {
     $('#pick-year').value = String(z.year);
     refreshTeamNames(z.year);
   }
-  const done = G.isDone(g);
   $('#p-intro').hidden = n > 0;
   $('#actions').hidden = done;
-  $('.legend').hidden = !g.attempts.length;
+  $('#legend').hidden = !n || done;
 }
 
-const fmtDate = (key) => new Date(`${key}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+const fmtDate = (key) => new Date(`${key}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 
 function renderAll() {
   setPositionOptions();
   renderHead();
   renderBoard();
-  renderHistory();
   renderResult();
+  const ls = $('#linescore');
+  const show = app.game.attempts.length > 0 && !G.isDone(app.game);
+  ls.hidden = !show;
+  ls.replaceChildren(...(show ? [lineScore()] : []));
 }
 
-// ------------------------------------------------------------------ history
+// ------------------------------------------------------------------ line score
 
-function renderHistory() {
+const LS_GLYPH = { green: '✓', yellow: '•', gray: '' };
+
+/** Scorecard-style grid: one line per try, one column per batting slot, locked total at the end. */
+function lineScore() {
   const g = app.game;
-  const box = $('#history');
-  box.replaceChildren();
-  if (!g.attempts.length) return;
-  box.append(el('h2', { class: 'section-title', text: 'Your attempts' }));
-  g.attempts.forEach((a, k) => {
-    const det = el('details', { class: 'attempt', open: k === g.attempts.length - 1 ? true : null },
-      el('summary', {}, el('span', { text: `Attempt ${k + 1}` }), el('span', { class: 'att-score', text: `${a.result.total}` })));
-    const tbl = el('table', { class: 'att-table' },
-      el('thead', {}, el('tr', {}, el('th', { text: '#' }), el('th', { text: 'Player' }), el('th', { text: 'Pos' }), el('th', { text: 'Who' }), el('th', { text: 'Pos' }), el('th', { text: 'Ord' }))));
-    const tb = el('tbody');
-    a.rows.forEach((r, i) => {
-      const f = a.result.rows[i];
-      const p = app.index.get(r.pid);
-      tb.append(el('tr', { class: f.locked ? 'locked' : '' },
-        el('td', { class: 'n', text: String(i + 1) }),
-        el('td', { class: 'nm', text: p ? p.name : '?' }),
-        el('td', { class: 'ps', text: r.pos }),
-        el('td', {}, chip(f.player, f.player === 'yellow' ? (f.arrow === 'up' ? '↑' : '↓') : PLAYER_MARK[f.player])),
-        el('td', {}, chip(f.posMark, ({ green: '✓', yellow: '½', gray: '✗' })[f.posMark])),
-        el('td', {}, chip(f.order === 'na' ? 'none' : f.order, ({ green: '✓', yellow: '≈', gray: '✗', na: '–' })[f.order]))));
-    });
-    tbl.append(tb);
-    det.append(tbl, el('p', { class: 'att-break', text: breakdownText(a.result) }));
-    box.append(det);
-  });
+  const head = el('tr', {}, el('th', { scope: 'col', class: 'ls-try', text: '' }),
+    ...Array.from({ length: ROWS }, (_, k) => el('th', { scope: 'col', text: String(k + 1) })),
+    el('th', { scope: 'col', class: 'ls-total', text: 'Locked' }));
+  const body = g.attempts.map((a, k) => el('tr', {},
+    el('th', { scope: 'row', class: 'ls-try', text: `Try ${k + 1}` }),
+    ...a.result.rows.map((f, i) => {
+      const color = f.locked ? 'green' : f.player === 'gray' ? 'gray' : 'yellow';
+      const label = f.locked ? 'locked' : f.player === 'gray' ? 'not in lineup' : 'in lineup, not locked';
+      return el('td', {}, el('span', { class: `ls-cell fb-${color}`, title: `${i + 1}: ${label}`, 'aria-label': `${i + 1}: ${label}`, text: LS_GLYPH[color] }));
+    }),
+    el('td', { class: 'ls-total', text: String(a.result.locked) })));
+  for (let k = g.attempts.length; k < G.MAX_ATTEMPTS && !G.isDone(g); k++) {
+    body.push(el('tr', { class: 'ls-future' }, el('th', { scope: 'row', class: 'ls-try', text: `Try ${k + 1}` }),
+      ...Array.from({ length: ROWS }, () => el('td', {}, el('span', { class: 'ls-cell' }))), el('td', { class: 'ls-total', text: '' })));
+  }
+  return el('div', { class: 'linescore' },
+    el('table', {}, el('caption', { class: 'sr-only', text: 'Line score: rows locked on each try' }), el('thead', {}, head), el('tbody', {}, body)));
 }
-
-const chip = (color, text) => el('span', { class: `chip fb-${color}`, text });
-const fmt1 = (x) => (Math.round(x * 10) / 10).toFixed(1).replace(/\.0$/, '');
-const breakdownText = (r) => `Names ${fmt1(r.name)}/60 · Positions ${fmt1(r.pos)}/20 · Order ${fmt1(r.order)}/20`;
 
 // ------------------------------------------------------------------ result / reveal
 
@@ -292,50 +317,58 @@ function renderResult() {
   clearInterval(countdownTimer);
   if (!G.isDone(g)) { box.hidden = true; box.replaceChildren(); return; }
   recordIfNeeded();
-  const best = G.bestAttempt(g);
-  const r = best.result;
-  const bestIdx = g.attempts.indexOf(best) + 1;
+  const locked = G.lockedCount(g);
+  const tries = g.attempts.length;
+  const last = g.attempts[tries - 1];
+  const perfect = locked === ROWS;
+
+  const kicker = perfect ? (tries === 1 ? 'Perfect card, first try' : `Perfect card in ${tries} tries`) : 'Final card';
+  const sub = perfect
+    ? 'All nine locked.'
+    : `${last.result.found} of 9 players found · ${ROWS - locked} ${ROWS - locked === 1 ? 'row' : 'rows'} left open`;
 
   const ans = el('ol', { class: 'answer' });
   z.lineup.forEach(([pid, pos], i) => {
     const p = app.index.get(pid);
     const isP = i === z.pitcherSlot;
-    ans.append(el('li', {},
+    const got = g.locked[i];
+    const mine = !got && g.rows[i].pid ? app.index.get(g.rows[i].pid) : null;
+    ans.append(el('li', { class: got ? 'got' : 'missed' },
       el('span', { class: 'a-n', text: String(i + 1) }),
       el('span', { class: 'a-name' }, p ? p.name : pid,
-        isP ? el('span', { class: 'a-sub', text: `or any of ${z.pitchers.length} pitchers with 5+ starts` }) : null),
-      el('span', { class: 'a-pos', text: pos })));
+        isP ? el('span', { class: 'a-sub', text: `or any of ${z.pitchers.length} pitchers with 5+ starts` }) : null,
+        mine ? el('span', { class: 'a-sub', text: `You had ${mine.name}, ${g.rows[i].pos}` }) : null),
+      el('span', { class: 'a-pos', text: pos }),
+      el('span', { class: `mk ${got ? 'fb-green' : 'fb-none'}`, 'aria-label': got ? 'locked' : 'missed', text: got ? '✓' : '–' })));
   });
   const ex = z.example;
   const exDate = new Date(`${ex.date}T12:00:00Z`).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
   const games = z.league === 'AL' ? 'DH games' : 'non-DH games';
-  const pitchersList = z.pitcherSlot != null
-    ? el('details', { class: 'pitchers' }, el('summary', { text: 'Accepted pitchers' }),
-      el('p', { class: 'small', text: z.pitchers.map(([pid, n]) => `${app.index.get(pid)?.name || pid} (${n})`).join(' · ') }))
-    : null;
 
   box.replaceChildren(...[
-    el('div', { class: 'result-top' },
-      el('div', {},
-        el('p', { class: 'result-kicker', text: r.perfect ? `Perfect lineup in ${bestIdx}` + (bestIdx === 1 ? ' try' : ' tries') : 'Final card' }),
-        el('p', { class: 'result-best' }, el('span', { class: 'big', text: String(r.total) }), el('span', { text: '/100 best' }))),
-      el('div', { class: 'bars' },
-        bar('Names', r.name, 60), bar('Positions', r.pos, 20), bar('Order', r.order, 20))),
-    el('h3', { class: 'section-title', text: `${z.year} ${z.name} · most-used lineup` }),
-    ans,
-    el('p', { class: 'freq' },
-      `Started ${z.freq} of ${z.eligible} ${games} (${z.distinct} different lineups used). First used ${exDate} `,
-      `${ex.home ? 'vs' : 'at'} ${ex.oppAbbr}${ex.game ? ` (game ${ex.game})` : ''}.`),
-    pitchersList,
+    el('div', { class: 'result-head' },
+      el('p', { class: 'result-kicker', text: kicker }),
+      el('h2', { class: 'result-score', id: 'result-title' },
+        el('span', { class: 'big', text: String(locked) }), el('span', { class: 'of', text: '/9 locked' })),
+      el('p', { class: 'result-sub', text: sub })),
+    lineScore(),
     el('div', { class: 'share-row' },
       el('button', { type: 'button', class: 'btn-primary', id: 'btn-share', onclick: share, text: 'Share result' }),
       app.mode === 'practice'
-        ? el('button', { type: 'button', class: 'btn-secondary', onclick: () => openPractice(randomId(z.id)), text: 'Next random' })
-        : el('button', { type: 'button', class: 'btn-secondary', onclick: () => { location.hash = '#practice'; }, text: 'Practice' }),
-      app.mode === 'practice'
-        ? el('button', { type: 'button', class: 'btn-secondary', onclick: replay, text: 'Replay' }) : null),
-    el('pre', { class: 'share-preview', 'aria-label': 'Share text', text: shareText() }),
+        ? el('button', { type: 'button', class: 'btn-secondary', onclick: () => openPractice(randomId(z.id)), text: 'Next team' })
+        : el('button', { type: 'button', class: 'btn-secondary', onclick: () => { location.hash = '#practice'; }, text: 'Play practice' })),
+    el('pre', { class: 'share-preview', id: 'share-preview', hidden: true, text: shareText() }),
     app.mode === 'daily' ? el('p', { class: 'countdown', id: 'countdown' }) : null,
+    el('h3', { class: 'answer-title', text: `${z.year} ${z.name}` }),
+    ans,
+    el('p', { class: 'freq' },
+      `This exact lineup started ${z.freq} of ${z.eligible} ${games}; the team used ${z.distinct} different lineups. `,
+      `First used ${exDate}, ${ex.home ? 'vs' : 'at'} ${ex.oppAbbr}.`),
+    z.pitcherSlot != null
+      ? el('details', { class: 'pitchers' }, el('summary', { text: 'Pitchers who count in the pitcher’s slot' }),
+        el('p', { class: 'small', text: z.pitchers.map(([pid, n]) => `${app.index.get(pid)?.name || pid} (${n} starts)`).join(' · ') }))
+      : null,
+    app.mode === 'practice' ? el('button', { type: 'button', class: 'btn-link', onclick: replay, text: 'Replay this team' }) : null,
   ].filter(Boolean));
   box.hidden = false;
   if (app.mode === 'daily') {
@@ -343,18 +376,11 @@ function renderResult() {
       const ms = msUntilNextEastern();
       const h = Math.floor(ms / 3600000), m = Math.floor(ms / 60000) % 60, s = Math.floor(ms / 1000) % 60;
       const c = $('#countdown');
-      if (c) c.textContent = `Next Daily in ${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')} (midnight ET)`;
+      if (c) c.textContent = `Next Daily in ${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
     };
     tick();
     countdownTimer = setInterval(tick, 1000);
   }
-}
-
-function bar(label, v, max) {
-  return el('div', { class: 'bar' },
-    el('span', { class: 'bar-l', text: label }),
-    el('span', { class: 'bar-track' }, el('span', { class: 'bar-fill', style: `width:${(100 * v) / max}%` })),
-    el('span', { class: 'bar-v', text: `${fmt1(v)}/${max}` }));
 }
 
 function replay() {
@@ -362,26 +388,27 @@ function replay() {
   app.invalid.clear();
   renderAll();
   setMsg('');
+  window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
 function recordIfNeeded() {
   const g = app.game;
   if (g.recorded) return;
-  const best = G.bestAttempt(g);
-  const stats = store.recordResult(store.loadStats(), { mode: g.mode, day: g.day, best: best.result.total, perfect: best.result.perfect });
-  store.save('stats', stats);
+  const locked = G.lockedCount(g);
+  store.saveStats(store.recordResult(store.loadStats(), { mode: g.mode, day: g.day, locked, perfect: locked === ROWS }));
   update({ ...g, recorded: true });
 }
 
-const EMOJI = { green: '🟩', yellow: '🟨', blue: '🟦', orange: '🟧', gray: '⬜' };
+const EMOJI = { green: '🟩', yellow: '🟨', gray: '⬛' };
 
+/** Spoiler-free: one line of nine squares per try, plus the locked count. */
 function shareText() {
   const g = app.game, z = app.puzzle;
-  const best = G.bestAttempt(g);
-  const head = app.mode === 'daily' ? `Lineup Nine · Daily #${g.number}` : 'Lineup Nine · Practice';
-  const sub = `${z.year} ${z.abbr} · ${best.result.perfect ? `Perfect ${g.attempts.length}/3` : `${best.result.total}/100 · X/3`}`;
-  const lines = g.attempts.map((a) => `${a.result.rows.map((f) => EMOJI[f.player]).join('')} ${a.result.total}`);
-  return [head, sub, ...lines].join('\n');
+  const locked = G.lockedCount(g);
+  const head = app.mode === 'daily' ? `Lineup Nine #${g.number} · ${z.year} ${z.abbr}` : `Lineup Nine · ${z.year} ${z.abbr}`;
+  const score = locked === ROWS ? `⚾ 9/9 in ${g.attempts.length}` : `⚾ ${locked}/9`;
+  const lines = g.attempts.map((a) => a.result.rows.map((f) => EMOJI[f.locked ? 'green' : f.player === 'gray' ? 'gray' : 'yellow']).join(''));
+  return [head, score, ...lines].join('\n');
 }
 
 async function share() {
@@ -389,22 +416,22 @@ async function share() {
   // Copy first, inside the tap, so it works where the share sheet is unavailable.
   try {
     await navigator.clipboard.writeText(text);
-    flash($('#btn-share'), 'Copied!');
+    flash($('#btn-share'), 'Copied to clipboard');
     return;
   } catch { /* try the share sheet */ }
   try {
     if (navigator.share) { await navigator.share({ text }); return; }
   } catch { /* fall through */ }
-  flash($('#btn-share'), 'Select the text below to copy');
-  const pre = $('.share-preview');
-  if (pre) getSelection()?.selectAllChildren(pre);
+  const pre = $('#share-preview');
+  if (pre) { pre.hidden = false; getSelection()?.selectAllChildren(pre); }
+  flash($('#btn-share'), 'Copy the text below');
 }
 
 function flash(btn, text) {
   if (!btn) return;
   const old = btn.textContent;
   btn.textContent = text;
-  setTimeout(() => { btn.textContent = old; }, 1600);
+  setTimeout(() => { btn.textContent = old; }, 1800);
 }
 
 // ------------------------------------------------------------------ autocomplete
@@ -422,9 +449,16 @@ function showSuggest(i) {
     if (q.trim().length >= 2) { box.replaceChildren(el('li', { class: 'none', text: 'No MLB player found' })); box.hidden = false; placeSuggest(i); }
     return;
   }
-  box.replaceChildren(...app.hits.map((p, k) => el('li', {
-    role: 'option', id: `sg-${k}`, class: k === 0 ? 'on' : '', 'data-k': k, 'aria-selected': String(k === 0),
-  }, el('span', { class: 'sg-name', text: p.name }), el('span', { class: 'sg-meta', text: careerLabel(p) }))));
+  const known = G.knowledge(app.game, app.puzzle);
+  const rowOf = new Map(app.game.rows.map((r, j) => [r.pid, j]).filter(([pid, j]) => pid && j !== i));
+  box.replaceChildren(...app.hits.map((p, k) => {
+    const tag = rowOf.has(p.id) ? ['row', `Row ${rowOf.get(p.id) + 1}`]
+      : known.get(p.id) === 'out' ? ['out', 'Not in lineup'] : known.get(p.id) === 'in' ? ['in', 'In lineup'] : null;
+    return el('li', {
+      role: 'option', id: `sg-${k}`, class: `${k === 0 ? 'on' : ''} ${tag ? `tag-${tag[0]}` : ''}`, 'data-k': k, 'aria-selected': String(k === 0),
+    }, el('span', { class: 'sg-name' }, p.name, tag ? el('span', { class: `sg-tag sg-${tag[0]}`, text: tag[1] }) : null),
+    el('span', { class: 'sg-meta', text: careerLabel(p) }));
+  }));
   box.hidden = false;
   input.setAttribute('aria-expanded', 'true');
   input.setAttribute('aria-activedescendant', 'sg-0');
@@ -569,14 +603,7 @@ function bindUI() {
   window.addEventListener('resize', () => { if (!$('#suggest').hidden && app.active >= 0) placeSuggest(app.active); });
 
   $('#btn-submit').addEventListener('click', onSubmit);
-  $('#btn-clear').addEventListener('click', () => {
-    update(G.clearUnlocked(app.game));
-    app.invalid.clear();
-    app.swapFrom = null;
-    showSwapHint();
-    setMsg('');
-    renderBoard();
-  });
+
   $('#tab-daily').addEventListener('click', () => { location.hash = '#daily'; });
   $('#tab-practice').addEventListener('click', () => { location.hash = '#practice'; });
   $('#btn-help').addEventListener('click', () => $('#dlg-help').showModal());
@@ -614,20 +641,51 @@ function onSubmit() {
   if (error) {
     app.invalid = new Set(error.errors.flatMap((x) => [x.row, x.also]).filter((r) => r != null && r >= 0));
     const msgs = [...new Set(error.errors.map((x) => x.msg))];
-    setMsg(['Not submitted (no attempt used):', ...msgs.slice(0, 4), ...(msgs.length > 4 ? [`…and ${msgs.length - 4} more`] : [])], 'error');
+    setMsg([`Not submitted, so no try used. ${summarizeErrors(error.errors)}`, ...msgs.slice(0, 3),
+      ...(msgs.length > 3 ? [`and ${msgs.length - 3} more`] : [])], 'error');
     renderBoard();
     return;
   }
   app.invalid.clear();
   app.swapFrom = null;
   showSwapHint();
+  const before = G.lockedCount(app.game);
   update(state);
-  const lockedNow = result.rows.filter((f) => f.locked).length;
+  const locked = G.lockedCount(state);
+  const pending = result.found - result.locked;
   if (state.status === 'playing') {
-    setMsg(`Attempt ${state.attempts.length}: ${result.total}/100. ${lockedNow} row${lockedNow === 1 ? '' : 's'} locked. Revise the rest and resubmit.`, 'ok');
-  } else setMsg(result.perfect ? 'Perfect lineup!' : 'That was your last attempt. Here is the answer.', 'ok');
+    const gained = locked - before;
+    setMsg(`${gained ? `+${gained} locked. ` : 'No new rows locked. '}`
+      + (pending ? `${pending} more ${pending === 1 ? 'player is' : 'players are'} in the lineup but not locked yet.`
+        : 'Every other player is wrong; check the hints.'), 'ok');
+  } else setMsg('');
   renderAll();
-  if (G.isDone(state)) $('#result').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  reveal();
+  if (G.isDone(state)) setTimeout(() => $('#result').scrollIntoView({ behavior: 'smooth', block: 'start' }), reducedMotion() ? 0 : 700);
+}
+
+const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/** Stagger the marks in, top to bottom: the one animated moment in the game. */
+function reveal() {
+  if (reducedMotion()) return;
+  const rows = [...document.querySelectorAll('#board .row')];
+  rows.forEach((li, k) => {
+    li.style.setProperty('--d', `${k * 55}ms`);
+    li.classList.remove('reveal');
+    void li.offsetWidth;   // restart the animation
+    li.classList.add('reveal');
+  });
+  setTimeout(() => rows.forEach((li) => li.classList.remove('reveal')), 1200);
+}
+
+function summarizeErrors(errors) {
+  const n = (k) => errors.filter((e) => e.kind === k).length;
+  const missing = n('player') + n('unpicked');
+  const parts = [];
+  if (missing) parts.push(`${missing} ${missing === 1 ? 'row needs' : 'rows need'} a player`);
+  if (n('pos')) parts.push(`${n('pos')} ${n('pos') === 1 ? 'needs' : 'need'} a position`);
+  return parts.length ? `${parts.join(', ')}.` : '';
 }
 
 // ------------------------------------------------------------------ practice picker
@@ -698,22 +756,24 @@ function applyPaste() {
 function openStats() {
   const s = store.loadStats();
   const d = s.daily, p = s.practice;
-  const avg = (t) => (t.played ? Math.round(t.totalBest / t.played) : '–');
+  const avg = (t) => { const v = store.averageLocked(t); return v == null ? '–' : v.toFixed(1); };
   const tile = (v, l) => el('div', { class: 'tile' }, el('span', { class: 'tile-v', text: String(v) }), el('span', { class: 'tile-l', text: l }));
-  const buckets = [['100', '100'], ['90', '90–99'], ['80', '80–89'], ['70', '70–79'], ['50', '50–69'], ['0', '0–49']];
-  const maxN = Math.max(1, ...buckets.map(([k]) => d.dist[k] || 0));
+  const maxN = Math.max(1, ...store.DIST_BUCKETS.map(([k]) => d.dist[k] || 0));
+  const n = G.lockedCount(app.game);
+  const todays = app.mode === 'daily' && G.isDone(app.game) ? (n >= 5 ? String(n) : '0') : null;
   $('#stats-body').replaceChildren(
     el('h3', { text: 'Daily' }),
     el('div', { class: 'tiles' },
       tile(d.played, 'Played'), tile(d.played ? `${Math.round((100 * d.perfect) / d.played)}%` : '–', 'Perfect'),
-      tile(store.currentStreak(s, easternDateKey()), 'Streak'), tile(d.maxStreak, 'Best streak'), tile(avg(d), 'Avg best')),
-    el('div', { class: 'dist' }, buckets.map(([k, label]) => el('div', { class: 'dist-row' },
+      tile(store.currentStreak(s, easternDateKey()), 'Streak'), tile(d.maxStreak, 'Longest')),
+    el('p', { class: 'dist-title', text: `Rows locked · average ${avg(d)}` }),
+    el('div', { class: 'dist' }, store.DIST_BUCKETS.map(([k, label]) => el('div', { class: `dist-row ${k === todays ? 'today' : ''}` },
       el('span', { class: 'dist-l', text: label }),
       el('span', { class: 'dist-track' }, el('span', { class: 'dist-fill', style: `width:${(100 * (d.dist[k] || 0)) / maxN}%` })),
       el('span', { class: 'dist-n', text: String(d.dist[k] || 0) })))),
-    el('p', { class: 'small', text: 'The streak counts consecutive days you finish the Daily.' }),
+    el('p', { class: 'small', text: 'Your streak grows each day you finish the Daily.' }),
     el('h3', { text: 'Practice' }),
-    el('div', { class: 'tiles' }, tile(p.played, 'Played'), tile(p.perfect, 'Perfect'), tile(avg(p), 'Avg best')),
+    el('div', { class: 'tiles' }, tile(p.played, 'Played'), tile(p.perfect, 'Perfect'), tile(avg(p), 'Avg locked')),
   );
   $('#dlg-stats').showModal();
 }

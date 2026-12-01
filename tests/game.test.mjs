@@ -21,7 +21,9 @@ test('fully correct rows lock after a submission', () => {
   const { state, result } = G.submit(nearlyRight(), z);
   assert.equal(state.attempts.length, 1);
   assert.deepEqual(state.locked, [true, true, true, true, true, true, true, false, false]);
-  assert.equal(result.total, 99);
+  assert.equal(result.locked, 7);
+  assert.equal(result.found, 9);
+  assert.equal(G.lockedCount(state), 7);
   assert.equal(state.status, 'playing');
 });
 
@@ -55,7 +57,7 @@ test('unlocked rows can be swapped across locked rows; player and position move 
   assert.equal(G.moveTarget(state, 7, -1), 1);
   const won = G.submit(s, z);
   assert.equal(won.state.status, 'won');
-  assert.equal(won.result.total, 100);
+  assert.equal(won.result.locked, 9);
 });
 
 test('invalid submissions do not use an attempt', () => {
@@ -82,7 +84,7 @@ test('the game ends after the third attempt and then rejects edits', () => {
   const again = G.submit(s, z);
   assert.ok(again.error);
   assert.equal(G.setRow(s, 8, { pos: 'C' }), s);
-  assert.equal(G.bestAttempt(s).result.total, 99);
+  assert.equal(G.lockedCount(s), 7, 'the score is rows locked at the end');
 });
 
 test('state survives a JSON round trip (what localStorage stores)', () => {
@@ -91,4 +93,31 @@ test('state survives a JSON round trip (what localStorage stores)', () => {
   assert.ok(G.isValidState(back, z));
   assert.deepEqual(back, state);
   assert.equal(G.setRow(back, 0, { pos: 'C' }), back, 'restored locks still hold');
+});
+
+test('the score never goes down: locks persist across tries', () => {
+  let { state } = G.submit(nearlyRight(), z);
+  assert.equal(G.lockedCount(state), 7);
+  // break the two open rows completely; the seven locks still count
+  state = G.setRow(state, 7, { pid: 'jeterde01', text: 'Derek Jeter', pos: 'P' });
+  const out = G.submit(state, z);
+  assert.ok(!out.error, 'second try is valid');
+  assert.equal(out.state.attempts.length, 2);
+  assert.equal(out.result.locked, 7);
+  assert.equal(G.lockedCount(out.state), 7);
+});
+
+test('knowledge tags tried players as in or out of the lineup', () => {
+  let s = nearlyRight();
+  s = G.setRow(s, 8, { pid: 'jeterde01', text: 'Derek Jeter' });
+  const { state } = G.submit(s, z);
+  const k = G.knowledge(state, z);
+  assert.equal(k.get('jeterde01'), 'out');
+  assert.equal(k.get(key[0].pid), 'in');
+  assert.equal(k.get(key[8].pid), 'in');
+});
+
+test('saved games from the old 100-point version start fresh', () => {
+  const old = { ...G.newGame(z), v: 1 };
+  assert.equal(G.isValidState(old, z), false);
 });

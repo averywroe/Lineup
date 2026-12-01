@@ -1,5 +1,5 @@
 {
-  "generated": "2026-11-04T04:16:47+00:00",
+  "generated": "2026-12-01T04:20:58+00:00",
   "puzzles": 150,
   "players": 24011,
   "rules": {
@@ -12,8 +12,7 @@
       2013
     ],
     "nearbyWindow": 3,
-    "minPitcherStarts": 5,
-    "minSecondaryGames": 5
+    "minPitcherStarts": 5
   },
   "sources": {
     "retrosheet": "Retrosheet regular-season game logs (via the Chadwick Bureau mirror). The information used here was obtained free of charge from and is copyrighted by Retrosheet. Interested parties may contact Retrosheet at www.retrosheet.org.",

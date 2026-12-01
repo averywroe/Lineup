@@ -14,14 +14,13 @@ test('there are 150 team-seasons: 30 teams x 2006-2010', () => {
   for (let y = 2006; y <= 2010; y++) assert.equal(puzzles.filter((p) => p.year === y).length, 30, `year ${y}`);
 });
 
-test('all 150 answer keys are valid lineups and score 100', () => {
+test('all 150 answer keys are valid lineups and lock all nine rows', () => {
   for (const z of puzzles) {
     const rows = answerRows(z);
     assert.ok(validate(z, rows).ok, `${z.id} answer key fails validation`);
     const r = scoreLineup(z, rows);
-    assert.equal(r.total, 100, `${z.id} scored ${r.total}`);
-    assert.ok(r.perfect && r.rows.every((f) => f.locked), `${z.id} not fully locked`);
-    assert.ok(Math.abs(r.raw - 100) < 1e-9, `${z.id} raw ${r.raw}`);
+    assert.equal(r.locked, 9, `${z.id} locked ${r.locked}`);
+    assert.ok(r.perfect && r.rows.every((f) => f.locked && f.player === 'green' && f.pos === 'green'), `${z.id} not fully locked`);
   }
 });
 
@@ -40,14 +39,14 @@ test('AL keys are DH lineups; NL keys have the pitcher in his real slot', () => 
   for (const y of [2008, 2009, 2010]) assert.equal(puzzles.find((p) => p.id === `${y}-SLN`).pitcherSlot, 7);
 });
 
-test('NL: any pitcher with 5+ starts in the pitcher slot also scores 100', () => {
+test('NL: any pitcher with 5+ starts in the pitcher slot also locks all nine', () => {
   for (const z of puzzles.filter((p) => p.league === 'NL')) {
     assert.ok(z.pitchers.length >= 5, `${z.id} has only ${z.pitchers.length} accepted pitchers`);
     for (const [pid, starts] of z.pitchers) {
       assert.ok(starts >= 5 || pid === z.lineup[z.pitcherSlot][0], `${z.id} ${pid} has ${starts} starts`);
       const rows = answerRows(z);
       rows[z.pitcherSlot] = { pid, pos: 'P' };
-      assert.equal(scoreLineup(z, rows).total, 100, `${z.id} with ${pid}`);
+      assert.equal(scoreLineup(z, rows).locked, 9, `${z.id} with ${pid}`);
     }
   }
 });
@@ -58,7 +57,7 @@ test('reference lineup metadata is present and consistent', () => {
     assert.match(z.example.date, new RegExp(`^${z.year}-\\d\\d-\\d\\d$`), z.id);
     for (const [pid] of z.lineup) {
       assert.ok(known.has(pid), `${z.id}: ${pid} missing from players.json`);
-      assert.ok(z.roster[pid], `${z.id}: ${pid} missing from roster`);
+      assert.ok(z.roster.includes(pid), `${z.id}: ${pid} missing from roster`);
     }
   }
 });

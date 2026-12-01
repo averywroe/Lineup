@@ -1,12 +1,13 @@
 // Game state: pure functions returning new state objects (easy to persist and test).
-import { ROWS, scoreLineup, validate } from './scoring.js';
+import { ROWS, scoreLineup, validate, prepare } from './scoring.js';
 
 export const MAX_ATTEMPTS = 3;
+export const STATE_VERSION = 2;
 const emptyRow = () => ({ pid: null, text: '', pos: '' });
 
 export function newGame(puzzle, { mode = 'practice', day = null, number = null } = {}) {
   return {
-    v: 1, puzzleId: puzzle.id, mode, day, number,
+    v: STATE_VERSION, puzzleId: puzzle.id, mode, day, number,
     rows: Array.from({ length: ROWS }, emptyRow),
     locked: Array(ROWS).fill(false),
     attempts: [],
@@ -23,9 +24,9 @@ export function setRow(state, i, patch) {
   if (!editable(state, i)) return state;
   const next = clone(state);
   const row = next.rows[i];
-  if ('pid' in patch) { row.pid = patch.pid || null; }
-  if ('text' in patch) { row.text = patch.text || ''; }
-  if ('pos' in patch) { row.pos = patch.pos || ''; }
+  if ('pid' in patch) row.pid = patch.pid || null;
+  if ('text' in patch) row.text = patch.text || '';
+  if ('pos' in patch) row.pos = patch.pos || '';
   return next;
 }
 
@@ -65,9 +66,7 @@ export function fillRows(state, entries) {
   return next;
 }
 
-/**
- * Submit the current lineup. Invalid lineups return { error } and do not use an attempt.
- */
+/** Submit the current lineup. Invalid lineups return { error } and do not use a try. */
 export function submit(state, puzzle) {
   if (state.status !== 'playing') return { state, error: { errors: [{ row: -1, msg: 'This game is finished.' }] } };
   const v = validate(puzzle, state.rows);
@@ -76,7 +75,10 @@ export function submit(state, puzzle) {
   const next = clone(state);
   next.attempts = [...state.attempts, {
     rows: state.rows.map(({ pid, pos }) => ({ pid, pos })),
-    result: compactResult(result),
+    result: {
+      locked: result.locked, found: result.found, perfect: result.perfect,
+      rows: result.rows.map(({ player, arrow, pos, locked, hint }) => ({ player, arrow, pos, locked, hint })),
+    },
   }];
   result.rows.forEach((f, i) => { if (f.locked) next.locked[i] = true; });
   if (result.perfect) next.status = 'won';
@@ -84,23 +86,30 @@ export function submit(state, puzzle) {
   return { state: next, result };
 }
 
-function compactResult(r) {
-  return {
-    total: r.total, name: r.name, pos: r.pos, order: r.order, perfect: r.perfect,
-    rows: r.rows.map(({ player, arrow, posMark, posNote, order, locked }) => ({ player, arrow, posMark, posNote: posNote || null, order, locked })),
-  };
-}
-
-export function bestAttempt(state) {
-  let best = null;
-  for (const a of state.attempts) if (!best || a.result.total > best.result.total) best = a;
-  return best;
-}
+/** The score: rows locked so far (locks never come undone, so this only goes up). */
+export const lockedCount = (state) => state.locked.filter(Boolean).length;
 
 export const isDone = (s) => s.status !== 'playing';
 
-/** Light structural check for state loaded from storage. */
+/**
+ * What the player has learned about each player they've tried:
+ * 'in' (he's in the lineup) or 'out' (he isn't). Used to tag search suggestions.
+ */
+export function knowledge(state, puzzle) {
+  const known = new Map();
+  const { pitchers } = prepare(puzzle);
+  for (const a of state.attempts) {
+    a.rows.forEach((r, i) => {
+      if (!r.pid) return;
+      if (pitchers.has(r.pid) && puzzle.pitcherSlot != null) { known.set(r.pid, 'in'); return; } // any regular SP fits
+      known.set(r.pid, a.result.rows[i].player === 'gray' ? (known.get(r.pid) === 'in' ? 'in' : 'out') : 'in');
+    });
+  }
+  return known;
+}
+
+/** Light structural check for state loaded from storage. Older formats start fresh. */
 export function isValidState(s, puzzle) {
-  return s && s.v === 1 && s.puzzleId === puzzle.id && Array.isArray(s.rows) && s.rows.length === ROWS &&
+  return s && s.v === STATE_VERSION && s.puzzleId === puzzle.id && Array.isArray(s.rows) && s.rows.length === ROWS &&
     Array.isArray(s.locked) && s.locked.length === ROWS && Array.isArray(s.attempts);
 }

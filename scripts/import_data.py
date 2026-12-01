@@ -5,7 +5,8 @@ Lineup Nine data import.
 Builds the static data files the app reads:
 
   app/data/puzzles.json   150 team-seasons (2006-2010): answer lineups, accepted
-                          pitchers, same-season rosters, +/-3-season franchise history
+                          pitchers, plus same-season rosters and +/-3-season franchise
+                          history (used only for the "close, but no" hints)
   app/data/players.json   every MLB player in the Lahman database (autocomplete)
   app/data/manifest.json  sources, file checksums, counts, and any data gaps
 
@@ -48,7 +49,6 @@ PUZZLE_YEARS = range(2006, 2011)          # 2006-2010 inclusive
 HISTORY_YEARS = range(2003, 2014)         # 2003-2013 inclusive (+/-3 window)
 WINDOW = 3                                # nearby-season window, inclusive
 MIN_PITCHER_STARTS = 5                    # NL: any SP with >= 5 starts is accepted
-MIN_SECONDARY_GAMES = 5                   # documented secondary position threshold
 
 RETRO_URLS = [
     "https://raw.githubusercontent.com/chadwickbureau/retrosheet/master/seasons/{y}/GL{y}.TXT",
@@ -333,8 +333,7 @@ def main() -> int:
                     starts[pid] = n
             roster = {}
             for pid, c in season[(year, franch)].items():
-                secondary = [pos for pos, _ in LAHMAN_POS_COLS if c.get(pos, 0) >= MIN_SECONDARY_GAMES]
-                roster[pid] = [starts.get(pid, 0), primary(c), secondary]
+                roster[pid] = starts.get(pid, 0)
             for pid in starts:
                 if pid not in roster:
                     gaps.append(f"{year} {code}: starter {pid} missing from Lahman Appearances")
@@ -350,7 +349,7 @@ def main() -> int:
                         continue
                     near_counts[pid].update(c)
                     near_years[pid].add(y)
-            nearby = {pid: [primary(c), sorted(near_years[pid])] for pid, c in near_counts.items()}
+            nearby = {pid: sorted(near_years[pid]) for pid in near_counts}
 
             for pid, _ in lineup:
                 if pid is not None and pid not in roster:
@@ -377,8 +376,8 @@ def main() -> int:
                 "distinct": len(t["groups"]),
                 "example": {"date": f"{d[:4]}-{d[4:6]}-{d[6:]}", "game": int(grp["first"][1] or 0),
                             "opp": grp["opp"], "home": grp["home"]},
-                "roster": roster,
-                "nearby": nearby,
+                "roster": sorted(roster),      # everyone who appeared for the team that season (hint only)
+                "nearby": nearby,              # pid -> seasons within +/-3 with the franchise (hint only)
             })
             referenced.update(roster)
             referenced.update(nearby)
@@ -419,7 +418,6 @@ def main() -> int:
             "historyYears": [HISTORY_YEARS.start, HISTORY_YEARS.stop - 1],
             "nearbyWindow": WINDOW,
             "minPitcherStarts": MIN_PITCHER_STARTS,
-            "minSecondaryGames": MIN_SECONDARY_GAMES,
         },
         "sources": {
             "retrosheet": "Retrosheet regular-season game logs (via the Chadwick Bureau mirror). "

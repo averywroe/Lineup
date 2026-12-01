@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { PlayerIndex, normalize, careerLabel } from '../app/js/search.js';
 import { parseLine } from '../app/js/paste.js';
 import { easternDateKey, dailyNumber, dailyPuzzleId, addDays } from '../app/js/daily.js';
-import { emptyStats, recordResult, currentStreak } from '../app/js/storage.js';
+import { emptyStats, recordResult, currentStreak, averageLocked } from '../app/js/storage.js';
 
 const idx = new PlayerIndex(JSON.parse(readFileSync(new URL('../app/data/players.json', import.meta.url))));
 const puzzles = JSON.parse(readFileSync(new URL('../app/data/puzzles.json', import.meta.url)));
@@ -56,15 +56,17 @@ test('daily schedule is deterministic and covers all 150 team-seasons per cycle'
   assert.equal(dailyPuzzleId('2026-11-04', ids), dailyPuzzleId('2026-11-04', [...ids].reverse()));
 });
 
-test('daily streaks', () => {
+test('daily streaks and rows-locked stats', () => {
   let s = emptyStats();
-  s = recordResult(s, { mode: 'daily', day: '2026-11-01', best: 80, perfect: false });
-  s = recordResult(s, { mode: 'daily', day: '2026-11-02', best: 100, perfect: true });
+  s = recordResult(s, { mode: 'daily', day: '2026-11-01', locked: 6, perfect: false });
+  s = recordResult(s, { mode: 'daily', day: '2026-11-02', locked: 9, perfect: true });
   assert.equal(s.daily.streak, 2);
   assert.equal(currentStreak(s, '2026-11-03'), 2);
   assert.equal(currentStreak(s, '2026-11-04'), 0);
-  s = recordResult(s, { mode: 'daily', day: '2026-11-04', best: 60, perfect: false });
+  s = recordResult(s, { mode: 'daily', day: '2026-11-04', locked: 3, perfect: false });
   assert.equal(s.daily.streak, 1);
   assert.equal(s.daily.maxStreak, 2);
   assert.equal(s.daily.perfect, 1);
+  assert.deepEqual(s.daily.dist, { 6: 1, 9: 1, 0: 1 });
+  assert.equal(averageLocked(s.daily), 6);
 });

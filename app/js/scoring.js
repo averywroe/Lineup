@@ -1,23 +1,19 @@
-// Lineup Nine scoring. Pure functions, shared by the browser app and the Node tests.
+// Lineup Nine rules. Pure functions, shared by the browser app and the Node tests.
 //
-// 100 points: 60 player names, 20 positions, 20 batting order, split evenly over nine rows.
+// One goal, one score: lock all nine rows in three tries. A row locks when its player,
+// position and batting slot are all right. Your score is the number of rows locked (0-9).
+//
+// Feedback uses three colors on two marks per row:
+//   player mark   green  = right player, right slot
+//                 yellow = in the lineup, bats earlier (up) or later (down)
+//                 gray   = not in the lineup (plus a roster hint: same season / nearby season / neither)
+//   position mark green  = right position for that player (wherever he bats)
+//                 gray   = wrong position for that player
+//                 none   = not shown, because the player isn't in the lineup
+// Hints never change the score.
 
 export const ROWS = 9;
-export const NAME_PTS = 60 / ROWS;
-export const POS_PTS = 20 / ROWS;
-export const ORDER_PTS = 20 / ROWS;
-
-export const CREDIT = {
-  targetName: 1,
-  nearbyName: 0.75,          // played for the franchise within 3 seasons (inclusive), not that year
-  rosterName: 0.85,          // same-season roster, >= 35 starts
-  rosterNameLow: 0.5,        // same-season roster, < 35 starts
-  rosterStarts: 35,
-  posTarget: 1,
-  posSecondary: 0.5,         // target player at a documented secondary position
-  posRole: 0.5,              // non-target player at his actual role with the team
-  order: [1, 0.75, 0.5],     // exact, one slot away, two slots away
-};
+export const NEARBY_WINDOW = 3;   // seasons either side, inclusive
 
 export const AL_POSITIONS = ['C', '1B', '2B', '3B', 'SS', 'LF', 'CF', 'RF', 'DH'];
 export const NL_POSITIONS = ['P', 'C', '1B', '2B', '3B', 'SS', 'LF', 'CF', 'RF'];
@@ -32,12 +28,13 @@ export function prepare(puzzle) {
   });
   const pitchers = new Set((puzzle.pitchers || []).map(([pid]) => pid));
   if (puzzle.pitcherSlot != null) pitchers.add(puzzle.lineup[puzzle.pitcherSlot][0]);
-  const prep = { slotOf, pitchers };
+  const roster = new Set(puzzle.roster || []);
+  const prep = { slotOf, pitchers, roster };
   Object.defineProperty(puzzle, '_prep', { value: prep, enumerable: false });
   return prep;
 }
 
-/** Validation. Invalid lineups do not use an attempt. */
+/** Validation. Invalid lineups do not use a try. */
 export function validate(puzzle, rows) {
   const errors = [];
   const allowed = new Set(positionsFor(puzzle.league));
@@ -46,21 +43,30 @@ export function validate(puzzle, rows) {
   rows.forEach((r, i) => {
     const n = i + 1;
     if (!r.pid) {
-      errors.push({ row: i, msg: r.text ? `Row ${n}: choose “${r.text}” from the player list` : `Row ${n}: add a player` });
+      errors.push({ row: i, kind: r.text ? 'unpicked' : 'player', msg: r.text ? `Row ${n}: pick “${r.text}” from the list` : `Row ${n} needs a player` });
     } else if (seenP.has(r.pid)) {
-      errors.push({ row: i, also: seenP.get(r.pid), msg: `Rows ${seenP.get(r.pid) + 1} and ${n} list the same player` });
+      errors.push({ row: i, also: seenP.get(r.pid), kind: 'dupPlayer', msg: `Rows ${seenP.get(r.pid) + 1} and ${n} have the same player` });
     } else seenP.set(r.pid, i);
-    if (!r.pos) errors.push({ row: i, msg: `Row ${n}: pick a position` });
-    else if (!allowed.has(r.pos)) errors.push({ row: i, msg: `Row ${n}: ${r.pos} isn't used in ${puzzle.league} lineups` });
-    else if (seenPos.has(r.pos)) errors.push({ row: i, also: seenPos.get(r.pos), msg: `Rows ${seenPos.get(r.pos) + 1} and ${n} are both ${r.pos}` });
+    if (!r.pos) errors.push({ row: i, kind: 'pos', msg: `Row ${n} needs a position` });
+    else if (!allowed.has(r.pos)) errors.push({ row: i, kind: 'league', msg: `Row ${n}: ${puzzle.league} lineups have no ${r.pos}` });
+    else if (seenPos.has(r.pos)) errors.push({ row: i, also: seenPos.get(r.pos), kind: 'dupPos', msg: `Rows ${seenPos.get(r.pos) + 1} and ${n} are both ${r.pos}` });
     else seenPos.set(r.pos, i);
   });
   return { ok: errors.length === 0, errors };
 }
 
+/** Roster hint for a player who is not in the lineup. Information only. */
+export function hintFor(puzzle, pid) {
+  const { roster } = prepare(puzzle);
+  if (roster.has(pid)) return { type: 'roster' };
+  const years = puzzle.nearby?.[pid];
+  if (years && years.length) return { type: 'nearby', years };
+  return { type: 'none' };
+}
+
 /**
  * Score a lineup. rows: [{pid, pos}] x 9 in batting order.
- * Returns per-row feedback and point totals.
+ * Returns per-row feedback plus the number of rows locked.
  */
 export function scoreLineup(puzzle, rows) {
   const { slotOf, pitchers } = prepare(puzzle);
@@ -79,53 +85,30 @@ export function scoreLineup(puzzle, rows) {
     });
   }
 
-  let nameSum = 0, posSum = 0, orderSum = 0;
   const out = rows.map((r, i) => {
-    const fb = { pid: r.pid, pos: r.pos, player: 'gray', arrow: null, posMark: 'gray', order: 'na', locked: false,
-      credit: { name: 0, pos: 0, order: 0 } };
     let target = -1;
     if (slotOf.has(r.pid)) target = slotOf.get(r.pid);
     else if (i === pitcherRow) target = pSlot;
 
-    const ros = puzzle.roster[r.pid];
-    if (target >= 0) {
-      fb.player = target === i ? 'green' : 'yellow';
-      if (target < i) fb.arrow = 'up';
-      else if (target > i) fb.arrow = 'down';
-      fb.credit.name = CREDIT.targetName;
-      const tPos = puzzle.lineup[target][1];
-      if (r.pos === tPos) { fb.posMark = 'green'; fb.credit.pos = CREDIT.posTarget; }
-      else if (ros && ros[2].includes(r.pos)) { fb.posMark = 'yellow'; fb.posNote = 'secondary'; fb.credit.pos = CREDIT.posSecondary; }
-      const d = Math.abs(target - i);
-      fb.credit.order = CREDIT.order[d] || 0;
-      fb.order = d === 0 ? 'green' : fb.credit.order > 0 ? 'yellow' : 'gray';
-      fb.locked = fb.player === 'green' && fb.posMark === 'green';
-    } else if (ros) {
-      fb.player = 'orange';
-      fb.starts = ros[0];
-      fb.credit.name = ros[0] >= CREDIT.rosterStarts ? CREDIT.rosterName : CREDIT.rosterNameLow;
-      if (ros[1] && r.pos === ros[1]) { fb.posMark = 'yellow'; fb.posNote = 'role'; fb.credit.pos = CREDIT.posRole; }
-    } else if (puzzle.nearby[r.pid]) {
-      fb.player = 'blue';
-      fb.credit.name = CREDIT.nearbyName;
-      const role = puzzle.nearby[r.pid][0];
-      if (role && r.pos === role) { fb.posMark = 'yellow'; fb.posNote = 'role'; fb.credit.pos = CREDIT.posRole; }
-    } else {
-      fb.posMark = 'gray';
+    if (target < 0) {
+      // A second accepted starter only missed because another row already holds the pitcher's slot.
+      const hint = pSlot != null && pitchers.has(r.pid) ? 'pitcher' : hintFor(puzzle, r.pid).type;
+      return { player: 'gray', arrow: null, pos: 'none', locked: false, hint };
     }
-    nameSum += fb.credit.name;
-    posSum += fb.credit.pos;
-    orderSum += fb.credit.order;
-    fb.points = fb.credit.name * NAME_PTS + fb.credit.pos * POS_PTS + fb.credit.order * ORDER_PTS;
-    return fb;
+    const player = target === i ? 'green' : 'yellow';
+    const pos = r.pos === puzzle.lineup[target][1] ? 'green' : 'gray';
+    return {
+      player,
+      arrow: target < i ? 'up' : target > i ? 'down' : null,
+      pos,
+      locked: player === 'green' && pos === 'green',
+      hint: null,
+    };
   });
 
-  const perfect = out.every((f) => f.locked);
-  const name = nameSum * NAME_PTS, pos = posSum * POS_PTS, order = orderSum * ORDER_PTS;
-  const raw = name + pos + order;
-  // 100 is reserved for a perfect lineup.
-  const total = perfect ? 100 : Math.max(0, Math.min(99, Math.round(raw)));
-  return { rows: out, name, pos, order, raw, total, perfect };
+  const locked = out.filter((f) => f.locked).length;
+  const found = out.filter((f) => f.player !== 'gray').length;
+  return { rows: out, locked, found, perfect: locked === ROWS };
 }
 
 /** The answer key as scoreable rows. */

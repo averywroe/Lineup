@@ -18,41 +18,60 @@ export function remove(key) { try { localStorage.removeItem(PREFIX + key); } cat
 
 export const gameKey = (mode, id) => (mode === 'daily' ? `game:daily:${id}` : `game:practice:${id}`);
 
+const STATS_KEY = 'stats2';
+
 export function emptyStats() {
   return {
-    daily: { played: 0, perfect: 0, totalBest: 0, streak: 0, maxStreak: 0, lastDay: null, dist: {} },
-    practice: { played: 0, perfect: 0, totalBest: 0 },
+    daily: { played: 0, perfect: 0, totalLocked: 0, streak: 0, maxStreak: 0, lastDay: null, dist: {} },
+    practice: { played: 0, perfect: 0, totalLocked: 0 },
   };
 }
 
+/** Load stats; carries played/perfect/streaks over from the first version's stats. */
 export function loadStats() {
-  const s = load('stats');
   const base = emptyStats();
-  if (!s) return base;
-  return { daily: { ...base.daily, ...s.daily }, practice: { ...base.practice, ...s.practice } };
+  const s = load(STATS_KEY);
+  if (s) return { daily: { ...base.daily, ...s.daily }, practice: { ...base.practice, ...s.practice } };
+  const old = load('stats');
+  if (old?.daily) {
+    const { played = 0, perfect = 0, streak = 0, maxStreak = 0, lastDay = null } = old.daily;
+    // Old games had a 100-point score, so they count toward totals and streaks but not the average.
+    Object.assign(base.daily, { streak, maxStreak, lastDay, played, perfect, legacyPlayed: played, dist: perfect ? { 9: perfect } : {} });
+  }
+  return base;
 }
 
-const bucket = (score) => (score === 100 ? '100' : score >= 90 ? '90' : score >= 80 ? '80' : score >= 70 ? '70' : score >= 50 ? '50' : '0');
+export const saveStats = (stats) => save(STATS_KEY, stats);
 
-/** Record a finished game once. Returns updated stats. Pure apart from the input copy. */
-export function recordResult(stats, { mode, day, best, perfect }) {
+/** Distribution buckets: rows locked at the end of a Daily. */
+export const DIST_BUCKETS = [['9', '9/9'], ['8', '8'], ['7', '7'], ['6', '6'], ['5', '5'], ['0', '0–4']];
+const bucket = (locked) => (locked >= 5 ? String(locked) : '0');
+
+/** Record a finished game once. Pure: returns updated stats. */
+export function recordResult(stats, { mode, day, locked, perfect }) {
   const s = JSON.parse(JSON.stringify(stats));
   const t = mode === 'daily' ? s.daily : s.practice;
   t.played += 1;
-  t.totalBest += best;
+  t.totalLocked += locked;
   if (perfect) t.perfect += 1;
   if (mode === 'daily') {
     if (t.lastDay && addDays(t.lastDay, 1) === day) t.streak += 1;
     else if (t.lastDay !== day) t.streak = 1;
     t.maxStreak = Math.max(t.maxStreak, t.streak);
     t.lastDay = day;
-    const b = bucket(best);
+    const b = bucket(locked);
     t.dist[b] = (t.dist[b] || 0) + 1;
   }
   return s;
 }
 
-/** A streak is only current if the last completed daily was today or yesterday. */
+/** Average rows locked, counting only games played under the rows-locked score. */
+export function averageLocked(t) {
+  const n = t.played - (t.legacyPlayed || 0);
+  return n > 0 ? t.totalLocked / n : null;
+}
+
+/** A streak is only current if the last completed Daily was today or yesterday. */
 export function currentStreak(stats, today) {
   const d = stats.daily;
   if (!d.lastDay) return 0;

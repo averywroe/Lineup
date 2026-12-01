@@ -56,14 +56,16 @@ try {
     if (i === 8) await enter(i, k.name); else await enter(i, k.name, k.pos);
   }
   await page.click('#btn-submit');
-  assert.match(await page.locator('#msg').textContent(), /no attempt used/);
-  assert.equal(await page.locator('.pip.used').count(), 0);
+  assert.match(await page.locator('#msg').textContent(), /no try used/);
+  assert.equal(await page.locator('.try-dot.used').count(), 0);
   assert.equal(await row(8).evaluate((n) => n.classList.contains('invalid')), true);
   ok('invalid submission (missing position) does not use an attempt');
 
   await row(8).locator('.pos').selectOption(key[7].pos);
   await page.click('#btn-submit');
-  await page.waitForSelector('.pip.used');
+  await page.waitForSelector('.try-dot.used');
+  assert.match(await page.locator('#lock-meter').textContent(), /7\/9 locked/);
+  assert.match(await page.locator('#msg').textContent(), /\+7 locked\. 2 more players are in the lineup/);
   assert.equal(await page.locator('#board .row.locked').count(), 7);
   assert.equal(await row(0).locator('.pname').isDisabled(), true);
   assert.equal(await row(0).locator('.pos').isDisabled(), true);
@@ -81,10 +83,11 @@ try {
   ok('locked row cannot be overwritten');
 
   // Refresh preserves the game: attempts, locks, the unlocked draft.
-  assert.equal(await page.locator('.pip.used').count(), 1);
+  assert.equal(await page.locator('.try-dot.used').count(), 1);
   assert.equal(await page.locator('#board .row.locked').count(), 7);
   assert.equal(await row(7).locator('.pname').inputValue(), key[8].name);
-  assert.equal(await page.locator('#history .attempt').count(), 1);
+  assert.equal(await page.locator('#linescore tbody tr:not(.ls-future)').count(), 1);
+  assert.equal(await page.locator('#linescore .ls-cell.fb-green').count(), 7);
   ok('refresh preserves attempts, locks and draft rows');
 
   // Swap rows 8 and 9 by tapping their numbers, then refresh mid-edit.
@@ -105,11 +108,13 @@ try {
 
   await page.click('#btn-submit');
   await page.waitForSelector('#result:not([hidden])');
-  assert.match(await page.locator('.result-best .big').textContent(), /^100$/);
-  const share = await page.locator('.share-preview').textContent();
-  assert.match(share, /Perfect 2\/3/);
+  assert.equal(await page.locator('.result-score .big').textContent(), '9');
+  assert.match(await page.locator('.result-kicker').textContent(), /Perfect card in 2 tries/);
+  const share = await page.locator('#share-preview').textContent();
+  assert.match(share, /9\/9 in 2/);
+  assert.equal(share.split('\n').length, 4, 'header, score, one line per try');
   for (const k of key) assert.ok(!share.includes(k.name.split(' ').pop()), 'share text has no player names');
-  assert.match(await page.locator('.freq').textContent(), /Started \d+ of \d+ non-DH games/);
+  assert.match(await page.locator('.freq').textContent(), /started \d+ of \d+ non-DH games/);
   ok('perfect lineup reveals answer, frequency, example date, spoiler-free share');
   if (shots) await page.screenshot({ path: `${shots}/e2e-reveal.png`, fullPage: true });
 
@@ -129,8 +134,8 @@ try {
   for (let i = 0; i < 9; i++) assert.equal(await row(i).locator('.pos').inputValue(), al.lineup[i][1]);
   await page.click('#btn-submit');
   await page.waitForSelector('#result:not([hidden])');
-  assert.match(await page.locator('.result-kicker').textContent(), /Perfect lineup in 1 try/);
-  ok('Paste Lineup fills nine rows and scores 100');
+  assert.match(await page.locator('.result-kicker').textContent(), /Perfect card, first try/);
+  ok('Paste Lineup fills nine rows and locks all nine');
 
   // Daily mode loads today's puzzle.
   await page.goto(`${base}#daily`);
